@@ -3,8 +3,9 @@
 
 The call-flow graph the report page draws for the PR's endpoint: the heaviest functions (and the
 heaviest changed ones) become cards, functions on the path between two cards become wrapper beads,
-every other function in the flow becomes a small dot tied to its heaviest caller, and client calls
-and gateways become dependencies. The CSV contract is in 06-report/references/report-build.md.
+every other function in the flow becomes a small dot tied to its heaviest caller. Function names
+are not turned into dependencies: the CSV has no recorded module name. The CSV contract is in
+06-report/references/report-build.md.
 
 Inputs:
   --functions      function_id, function_signature, file, invocations, avg_duration_ms, p90_duration_ms, error_rate (0-1)
@@ -264,23 +265,6 @@ CALL_COLUMNS = ['caller_function_id', 'callee_function_id', 'invocations', 'avg_
 CHANGED_FUNCTION_COLUMNS = ['function']
 
 JS_RE = re.ASCII
-# `client`: the function is the client call itself (e.g. `RedisClient.get`); it is drawn as the
-# dependency, never as a function. `gateway`: the function stays in the flow and also gets a call
-# into the dependency.
-DEPENDENCY_RULES = [
-    ('Redis', 'cache', 'client',
-     lambda n: n['signature'].startswith('RedisClient.') or bool(re.match(r'node_?redis', base_name(n['file']), JS_RE | re.I))),
-    ('Kafka', 'queue', 'gateway',
-     lambda n: bool(re.search(r'KafkaRecordBatcher\.withDeadline\(', n['signature'], JS_RE))
-     or n['signature'].startswith('send(pattern')),
-    ('Amazon SQS', 'queue', 'gateway', lambda n: bool(re.search(r'Sqs\w*\.send\w*\(', n['signature'], JS_RE | re.I))),
-    ('DynamoDB', 'database', 'gateway',
-     lambda n: bool(re.match(r'Dynamo\w*\.(get|put|query|scan|update|delete|batch\w*)\(', n['signature'], JS_RE | re.I))),
-    ('PostgreSQL', 'database', 'client', lambda n: bool(re.match(r'(Pg|Postgres)\w*(Client|Pool)\.', n['signature'], JS_RE | re.I))),
-    ('MongoDB', 'database', 'client', lambda n: bool(re.match(r'Mongo\w*(Client|Collection)\.', n['signature'], JS_RE | re.I))),
-    ('Amazon S3', 'storage', 'client', lambda n: bool(re.match(r'S3\w*Client\.', n['signature'], JS_RE | re.I))),
-    ('HTTP services', 'service', 'client', lambda n: bool(re.match(r'(axios|fetch|HttpService|got)\b', n['signature'], JS_RE | re.I))),
-]
 
 # Shared libraries are compiled into each service under its own path.
 LIBRARY_PATH = re.compile(r'(^|/)(libs?|node_modules|packages|vendor)/', JS_RE | re.I)
@@ -330,8 +314,7 @@ def build_call_model(function_rows, call_rows):
         node['avgMs'] = node['totalMs'] / runs
         node['p90Ms'] = p90_weight.get(node['key'], 0.0) / runs
         node['errorRate'] = error_weight.get(node['key'], 0.0) / runs
-        rule = next((r for r in DEPENDENCY_RULES if r[3](node)), None)
-        node['dependency'] = {'name': rule[0], 'type': rule[1], 'role': rule[2]} if rule else None
+        node['dependency'] = None
 
     edges = {}
     edge_error_weight = {}
@@ -574,8 +557,12 @@ def select_impact_graph(model, changes, service, endpoint_label=None, card_budge
         'id': key,
         'label': label_of(nodes[key]['signature']),
         'signature': nodes[key]['signature'],
+        'file': base_name(nodes[key]['file']),
         'change': change_of(key),
         'ownTimePercent': to_percent(flow['weights'][key]['selfMs'] / endpoint_ms),
+        'avgMs': round_ms(nodes[key]['avgMs']),
+        'ownTimeMs': round_ms(flow['weights'][key]['selfMs'] / or_one(nodes[key]['invocations'])),
+        'timeThroughPercent': to_percent(nodes[key]['totalMs'] / endpoint_ms),
         'stats': stats_of(nodes[key]),
     } for key in cards if key != root['key']]
 
@@ -659,6 +646,7 @@ def select_impact_graph(model, changes, service, endpoint_label=None, card_budge
         'signature': nodes[key]['signature'],
         'caller': caller_of(key),
         'timeThroughPercent': to_percent(nodes[key]['totalMs'] / endpoint_ms),
+        'ownTimePercent': to_percent(flow['weights'][key]['selfMs'] / endpoint_ms),
         'change': change_of(key),
         'shownByDefault': key in kept_dots,
         'stats': stats_of(nodes[key]),

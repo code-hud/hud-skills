@@ -65,17 +65,15 @@ keys.
 For an interactive session, which most are. No key to handle.
 
 ```bash
-claude mcp add --scope user -t http hud \
-  --client-id XyvD6NaPGbrpOL9mxglq7KUYuPXbyNB4 \
-  --callback-port 2425 \
-  https://mcp.hud.io/mcp
+claude mcp add --scope user -t http hud https://mcp.hud.io/mcp
 ```
 
 You run this one: it holds no secret. If `claude mcp get hud` already shows a server, use it
 when §4 shows the right account rather than adding a second. Then the user, in an
 interactive Claude Code session, runs `/mcp`, chooses `hud`, and finishes the sign-in in
 the browser. **Sign in to the Hud account the services report to.**
-The client ID is the same for every user; don't change it.
+No client ID is needed: Hud's sign-in supports OAuth Client ID Metadata Documents, so
+Claude Code registers itself.
 
 The browser step needs an interactive session. An agent running headless, in an IDE panel
 that can't open the OAuth flow, or on a remote machine can't complete it. Then the user
@@ -96,6 +94,13 @@ For headless, scripted or remote agent sessions.
    ```bash
    claude mcp add -t http hud https://mcp.hud.io/mcp \
      -H "X-Hud-Mcp-Key: $(cat ~/.hud/mcp-key)"
+   ```
+
+   Or, to run the server locally instead of the hosted one (the `hud-mcp` npm package, same
+   key, in `HUD_MCP_KEY`):
+
+   ```bash
+   claude mcp add hud -e HUD_MCP_KEY="$(cat ~/.hud/mcp-key)" -- npx -y hud-mcp
    ```
 
    This MCP key is not the `HUD_KEY` the SDK sends data with. They are different keys.
@@ -136,7 +141,8 @@ then give the user the JSON below to add by hand.
 
 Then the user restarts Cursor, turns **hud** on under **Customize → MCPs** (Hud's docs call it
 **Cursor Settings → Tools & MCP**), and Cursor opens a browser tab to sign in. **Sign in to
-the Hud account the services report to.** The client ID is the same for every
+the Hud account the services report to.** Unlike Claude Code, Cursor can't yet sign in
+without a pre-registered client, so it needs the `CLIENT_ID`. It is the same for every
 user; don't change it. If the browser step ends in a redirect or callback error, check in
 Cursor (its desktop sign-in returns to `http://localhost:8787/callback`) and use the
 API-key path meanwhile.
@@ -165,9 +171,9 @@ to add it to the profile yourself. Then the user restarts Cursor, which must see
 variable. If the server still can't authenticate, check in Cursor whether it picked the
 variable up (the MCP logs, §3).
 
-**With the Hud extension.** Hud's docs recommend the local MCP through the Hud IDE
-extension for most users, and that is their documented Cursor route: install the extension
-(1.2.41 or later, from Open VSX), run **Hud: Sign In** and **Hud: Add MCP** from the command
+**With the Hud extension.** Hud's docs recommend the local MCP, through the Hud IDE
+extension or npm, for most users, and the extension is their documented Cursor route:
+install the extension (1.2.41 or later, from Open VSX), run **Hud: Sign In** and **Hud: Add MCP** from the command
 palette, then turn **hud** on. If the user already has the extension, that's fine too. Keep
 one `hud` entry, not both, and confirm the account in §4 either way.
 
@@ -178,7 +184,14 @@ user at their client's section of Hud's docs rather than copying it here, becaus
 steps change between releases:
 
 - `https://docs.hud.io/docs/install-mcp` (with the Hud IDE extension)
-- `https://docs.hud.io/docs/remote-mcp` (hosted OAuth, or an API key)
+- `https://docs.hud.io/docs/remote-mcp` (hosted OAuth, an API key, or the standalone
+  `npx -y hud-mcp` server)
+
+In short: a client that launches a `command` runs `npx -y hud-mcp` with `HUD_MCP_KEY` in
+its environment. A client that connects over HTTP uses `https://mcp.hud.io/mcp` and either
+signs in with OAuth (with no setup if it supports Client ID Metadata Documents; otherwise
+with the client ID `XyvD6NaPGbrpOL9mxglq7KUYuPXbyNB4`, as Cursor does) or sends the key in
+the `X-Hud-Mcp-Key` header.
 
 ## 3. Restart, then resume
 
@@ -290,7 +303,7 @@ stop, say so, and ask the user to reconnect to the right account.
 | :-- | :-- | :-- |
 | No `hud-*` tools after adding the server | The session started before the server was added | Restart the agent (§3) |
 | `/mcp` shows hud as "needs authentication" | The OAuth sign-in wasn't finished | Run `/mcp`, choose hud, and sign in |
-| `claude mcp add` says `hud` already exists | An older Hud MCP is configured: the extension's `~/.hud/mcp start`, or another key | Use it if §4 shows the right account; otherwise `claude mcp remove hud` and add it again |
+| `claude mcp add` says `hud` already exists | An older Hud MCP is configured: the extension's `~/.hud/mcp start`, `npx -y hud-mcp`, or another key | Use it if §4 shows the right account; otherwise `claude mcp remove hud` and add it again |
 | Cursor: no `hud-*` tools after editing `mcp.json` | Cursor wasn't restarted, or **hud** is off | Restart Cursor; turn **hud** on under **Customize → MCPs** |
 | Cursor: the API-key server can't authenticate | `HUD_MCP_KEY` isn't in Cursor's environment | Set it in the shell profile and restart Cursor; read **MCP Logs** |
 | Cursor: a different `hud` server answers | A `hud` entry in the project's `.cursor/mcp.json` (it wins over the global one), or one added by **Hud: Add MCP** | Keep one `hud` entry; §4 for the account |

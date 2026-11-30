@@ -124,8 +124,9 @@ non-numeric number counts as 0.
 The **primary endpoint** is chosen in SQL: of the PR's endpoints, the one whose recorded calls
 ran the most changed functions (ties: most requests, then lowest id). `primary_endpoint.csv`
 names it. The graph starts from the function under it that nobody else calls. The
-generator draws the heaviest functions as cards and smaller calls as dots, and shows client
-calls such as Redis or PostgreSQL as shared resources.
+generator draws the heaviest functions as cards and smaller calls as dots. It does not
+turn a function into a shared resource from its name. The runtime map does that only when the
+function carries a recorded module name.
 
 ## What each section is built from
 

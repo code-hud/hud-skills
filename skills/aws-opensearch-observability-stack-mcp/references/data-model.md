@@ -58,7 +58,7 @@ metrics are OTLP **exponential (native) histograms** — they have **no `_bucket
 float only) — always wrap it in a reducer (the three above, or `histogram_avg` /
 `histogram_fraction`). Counters are delta at the SDK and
 cumulative in the store, so `rate()`/`increase()` work normally. Common resource labels on every series: `service_name`,
-`deployment_environment_name`, `service_instance_id`, `telemetry_sdk_*`, plus `host_*` /
+`deployment_environment_name`, `instance` (the `service.instance.id`), `telemetry_sdk_*`, plus `host_*` /
 `cloud_*` / `k8s_*` when present.
 
 ### `code_function_calls_total` (counter)
