@@ -18,7 +18,7 @@ use Hud's data in ClickHouse — then open the playbook that matches the task.
 | How to use Hud's data: tables, columns and SQL formulas | [references/data-model.md](references/data-model.md)                               |
 | Understand an alert, find the root cause and solve it   | [references/triage-hud-alert.md](references/triage-hud-alert.md)                   |
 | Find which flows error, which function throws, and why  | [references/investigate-flow-error.md](references/investigate-flow-error.md)       |
-| Did a deploy make things slower or more error-prone     | [references/analyze-deployment-impact.md](references/analyze-deployment-impact.md) |
+| Did a deployment make things slower or more error-prone | [references/analyze-deployment-impact.md](references/analyze-deployment-impact.md) |
 
 ## Updates
 

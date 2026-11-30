@@ -9,21 +9,26 @@ database** (`hud_otel` unless your admin chose another name), and you read both 
   (`endpoint_*`, `function_*`, `process_metrics*`), summed by the collector's materialized views.
   Use for "how often / how fast / how many errors", trends, and rates.
 - **Forensics** (per-request execution traces for errors, slow requests and healthy baselines)
-  live in **`otel_logs`** as OTLP log records named `hud.forensic`. The full trace — request/response
+  live in **`otel_logs`**. The full trace — request/response
   bodies, params, stacks, outbound calls — is in the record's `Body`. Use for "why did it fail / what threw".
 
-**Resolve the database and tables before you query.** List the databases and look for the one
-holding `endpoint_durations` and `otel_logs` (default `hud_otel`); use it as `<db>` below and keep it
-for the whole investigation. `DESCRIBE TABLE <db>.<table>` gives exact column names.
+**Resolve the database and tables before you query.** Find the database holding
+`endpoint_durations` and `otel_logs` (default `hud_otel`) with one query:
+`SELECT database, name FROM system.tables WHERE name = 'endpoint_durations' OR name ILIKE '%otel_logs%'`.
+Use it as `<db>` below and keep it for the whole investigation. Prefer this over a table-listing
+tool that returns every table's full DDL, which is large for these wide tables. `otel_logs` is the collector's
+default name for the log table; if the database lists it under another name, use that name
+wherever this skill says `otel_logs`.
+`DESCRIBE TABLE <db>.<table>` gives exact column names.
 
 ## Core Concepts
 
 Every row is identified by **readable string columns** — scope and correlate by these:
 
-- **Functions**: `function` + `file`. `content_hash` is the per-version id (a body edit / deploy = new value). The calling function is `caller` + `caller_file`. Instrumented third-party functions carry `hud.function.third_party_module` in the `attributes` map.
+- **Functions**: `function` + `file`. `content_hash` is the per-version id (a body edit / deployment = new value). The calling function is `caller` + `caller_file`. Instrumented third-party functions carry `hud.function.third_party_module` in the `attributes` map.
 - **Flows**: entry points; `flow_type` is the kind of entry point (e.g. `http`, `graphql`, `kafka`, `sqs`). **Always identified by `flow`** (e.g. `http|/users/:id|get`). Queue flows also have `destination` (the topic/queue).
 - **Services**: `service`; `instance` is the SDK session (one per process) and `pod` its Kubernetes pod when known; environment is `env`.
-- **Deployments**: `deployment` is the app's configured deployment id (`deployment.id`, e.g. a commit sha), **the same value across every function in one deploy**, empty when the app doesn't set it. Never surface its value. Each `content_hash` marks a different deployed version of one function.
+- **Deployments**: `deployment` is the app's configured deployment id (e.g. a commit sha), **the same value across every function in one deployment**, empty when the app doesn't set it. Never surface its value. Each `content_hash` marks a different deployed version of one function.
 - **Issues (errors)**: a group of errors sharing a signature, the 16-hex **`fingerprint`** (e.g. `e2a5edce718cf0e9`) on the flow tables and forensic records alike. A function's escaped exception class is `error_type` on `function_metrics_1h` and `function_counters`.
 
 ## Query Rules
@@ -35,7 +40,7 @@ Every row is identified by **readable string columns** — scope and correlate b
   - flow (**primary**): metrics `service` + `flow` ⇔ forensics `ServiceName` + `flow`.
   - error (**secondary**): metrics `fingerprint` ⇔ forensics `fingerprint`. The exception class lives in `Body` / `LogAttributes['hud.issue.sources']`, not in a metric column.
   - function: metrics `function` + `file` ⇔ the throwing function in forensics `Body` (`exceptions[].executionFlow[].function`) or `LogAttributes['hud.issue.sources']`.
-  - deploy / session: metrics `deployment` / `instance` ⇔ forensics `deployment` / `ResourceAttributes['service.instance.id']`.
+  - deployment / session: metrics `deployment` / `instance` ⇔ forensics `deployment` / `ResourceAttributes['service.instance.id']`.
 - Never query by flow or function name without a service — the same name can exist in several services.
 
 ---
@@ -46,7 +51,7 @@ Every row is identified by **readable string columns** — scope and correlate b
 
 | Table                                                     | Time column  | Kept                     | Holds                                                                                          | Use when / missing                                                                                        |
 | --------------------------------------------------------- | ------------ | ------------------------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `endpoint_durations`                                      | `t` (export) | 30 days                  | runs, durations, queue latency (`e2e_*`)                                                       | sub-hour buckets over a window of up to a few hours (e.g. around a deploy)                                |
+| `endpoint_durations`                                      | `t` (export) | 30 days                  | runs, durations, queue latency (`e2e_*`)                                                       | sub-hour buckets over a window of up to a few hours (e.g. around a deployment)                            |
 | `endpoint_counters`                                       | `t` (export) | 30 days                  | issues (by `fingerprint`), messages, calling runs                                              | sub-hour buckets over a window of up to a few hours                                                       |
 | `endpoint_metrics_union`                                  | `t` (export) | 30 days                  | both of the above in one view, plus `calls`                                                    | sub-hour buckets over up to a few hours, when you need duration metrics and counters together             |
 | `endpoint_metrics_1h`                                     | `hour`       | 90 days                  | runs, durations, issues, messages, calling runs, per hour                                      | when you need the session (`instance`)                                                                    |
@@ -57,8 +62,8 @@ Every row is identified by **readable string columns** — scope and correlate b
 | `function_metrics_lean_1h`                                | `hour`       | 180 days                 | the same, per hour                                                                             | **default for exploring functions**; no `caller`, `content_hash` or `error_type`                          |
 | `process_metrics` / `process_metrics_1h`                  | `t` / `hour` | 30 / 90 days             | CPU, memory, event loop, uptime per `instance` / `pod`                                         | "was the host saturated"; the hourly table by default, the export table for a window of up to a few hours |
 | `endpoints`, `functions`                                  | —            | 180 days since last seen | when each flow / function was last seen (no metrics)                                           | when a flow or function was last seen                                                                     |
-| `deployments`                                             | —            | 365 days since last seen | each deployment of a service: first session start, last report                                 | finding deploys and their times                                                                           |
-| `function_versions`                                       | —            | 180 days since last seen | each function version (`content_hash`): first and last call, the deployment that introduced it | finding which functions a deploy changed                                                                  |
+| `deployments`                                             | —            | 365 days since last seen | each deployment of a service: first session start, last report                                 | finding deployments and their times                                                                       |
+| `function_versions`                                       | —            | 180 days since last seen | each function version (`content_hash`): first and last call, the deployment that introduced it | finding which functions a deployment changed                                                              |
 | `otel_metrics_sum`, `_gauge`, `_exponential_histogram`, … | `TimeUnix`   | 3 days                   | raw OTLP points, as the SDK sent them                                                          | metrics no other table has (CPU limit, CPU time, V8 heap)                                                 |
 
 **Pick the table by range, grain and the columns you need.** Explore with the `_lean_1h` tables;
@@ -98,7 +103,7 @@ The `endpoint_*` tables hold the metrics of every flow, not only HTTP endpoints.
 
 ### Deployment tables
 
-`deployments` — `env, service, deployment`, `first_seen` (when the deployment's earliest session started) and `last_seen` (its latest report). `function_versions` — `env, service, function, file, content_hash`, `first_seen` / `last_seen` (its first and last call) and `first_deployment` (the deployment of its first call, the one that introduced it). Rows merge in the background, so always aggregate: `min(first_seen)`, `max(last_seen)` and `argMinMerge(first_deployment)`, grouped by the key columns. When the app doesn't set `deployment.id`, `deployments` has no rows and `first_deployment` is `''`.
+`deployments` — `env, service, deployment`, `first_seen` (when the deployment's earliest session started) and `last_seen` (its latest report). `function_versions` — `env, service, function, file, content_hash`, `first_seen` / `last_seen` (its first and last call) and `first_deployment` (the deployment of its first call, the one that introduced it). Rows merge in the background, so always aggregate: `min(first_seen)`, `max(last_seen)` and `argMinMerge(first_deployment)`, grouped by the key columns. When the app doesn't set `deployment`, `deployments` has no rows and `first_deployment` is `''`.
 
 ### Metadata tables
 
@@ -110,13 +115,18 @@ The `endpoint_*` tables hold the metrics of every flow, not only HTTP endpoints.
 
 ## Queries by question
 
-For error rates and the issues behind them, follow [investigate-flow-error.md](investigate-flow-error.md); for what a deploy changed, [analyze-deployment-impact.md](analyze-deployment-impact.md).
+For error rates and the issues behind them, follow [investigate-flow-error.md](investigate-flow-error.md); for what a deployment changed, [analyze-deployment-impact.md](analyze-deployment-impact.md).
 
 ### How busy and how slow is a flow?
 
-`hud_duration_quantile(q, sumMap(buckets))` returns seconds:
+`hud_duration_quantile(q, sumMap(buckets))` returns seconds. Define it in the query's `WITH` clause, as below, so it works on any server:
 
 ```sql
+WITH (q, buckets) -> if(empty(buckets), nan,
+  arrayFirst((v, c) -> c >= q * arrayCumSum(mapValues(buckets))[-1],
+    arrayMap((k, n, c) -> exp2((k + 1 - (c - q * arrayCumSum(mapValues(buckets))[-1]) / n) / 4),
+      mapKeys(buckets), mapValues(buckets), arrayCumSum(mapValues(buckets))),
+    arrayCumSum(mapValues(buckets)))) AS hud_duration_quantile
 SELECT flow, sum(duration_count) AS runs,
   arraySum(mapValues(sumMap(buckets))) AS samples,
   round(1e3 * sum(duration_sum) / nullIf(runs, 0), 1) AS avg_ms,
@@ -128,17 +138,22 @@ WHERE env = '<env>' AND service = '<service>' AND hour >= now() - INTERVAL 1 DAY
 GROUP BY flow ORDER BY runs DESC LIMIT 50
 ```
 
-`buckets` maps a bucket index `k` to the runs in `(2^(k/4), 2^((k+1)/4)]` seconds, so any grain answers percentiles at about ±9%.
+`buckets` maps a bucket index `k` to the runs in `(2^(k/4), 2^((k+1)/4)]` seconds, so any grain answers percentiles at about ±9%; `hud_duration_quantile` interpolates within the bucket that holds the quantile.
 
 - **A percentile is only as good as its sample**, the bucket total `samples`. Always report it next to the percentile, and don't rank, compare or alert on a percentile with too few samples: a P50 of 2 runs, or a P99 of fewer than ~100, is noise — widen the time range or the scope instead.
 - `samples` can be below `duration_count`: runs too short for the smallest bucket are counted in `duration_count` but not in `buckets`.
-- `hud_duration_quantile` and `hud_attribute_count` are functions your ClickHouse admin creates with the Hud setup. If a query fails with `UNKNOWN_FUNCTION`, ask them to run it, and meanwhile read a percentile's upper bound as `exp2((arrayFirst((k, c) -> c >= q * arrayCumSum(mapValues(b))[-1], mapKeys(b), arrayCumSum(mapValues(b))) + 1) / 4)` with `b = sumMap(buckets)`.
+- `hud_attribute_count` is a function your ClickHouse admin creates with the Hud setup. If a query fails with `UNKNOWN_FUNCTION`, ask them to run it.
 
 ### How slow is a function?
 
 Same as flows, from `function_metrics_lean_1h`. The histogram is sampled, so take the average from `duration_sum / duration_count` (not `/ calls`), and check `samples` before trusting a percentile:
 
 ```sql
+WITH (q, buckets) -> if(empty(buckets), nan,
+  arrayFirst((v, c) -> c >= q * arrayCumSum(mapValues(buckets))[-1],
+    arrayMap((k, n, c) -> exp2((k + 1 - (c - q * arrayCumSum(mapValues(buckets))[-1]) / n) / 4),
+      mapKeys(buckets), mapValues(buckets), arrayCumSum(mapValues(buckets))),
+    arrayCumSum(mapValues(buckets)))) AS hud_duration_quantile
 SELECT function, file, sum(duration_count) AS sampled_calls,
   arraySum(mapValues(sumMap(buckets))) AS samples,
   round(1e3 * sum(duration_sum) / nullIf(sampled_calls, 0), 2) AS avg_ms,
